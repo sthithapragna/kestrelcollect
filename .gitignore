@@ -11,6 +11,7 @@ __pycache__/
 *.tfplan
 crash.log
 infra/backend.hcl
+infra/imports.tf
 
 # Editors and operating systems
 .vscode/*
