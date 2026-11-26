@@ -26,7 +26,7 @@ data "aws_iam_policy_document" "github_trust" {
       values = [
         "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}:ref:refs/heads/main",
         "repo:${var.github_owner}@${var.github_owner_id}/${var.github_repo}@${var.github_repo_id}:pull_request",
-    ]
+      ]
     }
   }
 }
