@@ -1,5 +1,6 @@
 # Kestrel Collect
 
+ 
 The starter files for **AWS Hands-On: The Kestrel Collect Challenge**: build
 a click-and-collect booking app with an AI assistant, end to end on AWS.
 
