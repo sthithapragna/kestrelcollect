@@ -68,7 +68,7 @@ async function store(id, day) {
   view.innerHTML = `
     <a class="back" href="/" data-link>All stores</a>
     <h1>${esc(s.name)}</h1>
-    <p class="sub">Slots are one hour. Booking closes an hour before each slot. All times are UK time.</p>
+    <p class="sub">Slots are one hour, from 8am. Booking closes an hour before each slot. All times are UK time.</p>
     <div class="days" role="tablist" aria-label="Day">
       ${days.map(d => `<a role="tab" href="/stores/${id}?day=${d}" data-link aria-selected="${d === day}">${d === days[0] ? "Today" : formatDay(d)}</a>`).join("")}
     </div>
