@@ -3,6 +3,7 @@
 
     python tools/deploy.py              # deploy the current commit
     python tools/deploy.py --dry-run    # print the commands, run nothing
+    python tools/deploy.py --allow-rollback   # deploy an older commit, on purpose
 
 1. Every file except index.html goes to releases/<commit>/, cached for a
    year. A new commit gets a new folder, so its files never go stale.
@@ -12,9 +13,15 @@
 Pages already open keep loading their own release, which is still there.
 Never run `aws s3 sync --delete` on the bucket: it deletes the releases.
 
+It refuses to deploy a commit that isn't the newest on main (episode 12:
+re-running an old pipeline run would quietly roll the site back), and then
+deletes old releases, keeping the newest five and anything under a week old.
+
 Reads COLLECT_SUFFIX (and AWS_PROFILE) from the environment or from .env.
 """
 import argparse
+import datetime
+import json
 import os
 import pathlib
 import shutil
@@ -27,6 +34,8 @@ APP = ROOT / "app"
 ASSETS_CACHE = "public, max-age=31536000, immutable"
 PAGE_CACHE = "public, max-age=0, s-maxage=60"
 BASE_TAG = '<base href="/">'
+KEEP_RELEASES = 5
+KEEP_DAYS = 7
 
 
 def load_env():
@@ -56,10 +65,36 @@ def run(cmd, env, dry_run):
                  "If it was a sign-in error, run: aws login --profile collect-login")
 
 
+def newest_on_main():
+    out = git("ls-remote", "origin", "refs/heads/main")
+    return out.split()[0] if out else None
+
+
+def prune(bucket, current, env):
+    """Delete old releases: keep the newest few, anything recent, and the live one."""
+    res = subprocess.run([shutil.which("aws"), "s3api", "list-objects-v2", "--bucket", bucket,
+                          "--prefix", "releases/", "--output", "json"],
+                         env=env, check=True, capture_output=True, text=True)
+    newest = {}
+    for obj in json.loads(res.stdout or "{}").get("Contents", []):
+        name = obj["Key"].split("/")[1]
+        when = datetime.datetime.fromisoformat(obj["LastModified"].replace("Z", "+00:00"))
+        newest[name] = max(when, newest.get(name, when))
+    by_age = sorted(newest, key=newest.get, reverse=True)
+    cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=KEEP_DAYS)
+    old = [r for r in by_age[KEEP_RELEASES:] if newest[r] < cutoff and r != current]
+    print(f"\n{len(newest)} releases in the bucket; deleting {len(old)}.")
+    for r in old:
+        run(["aws", "s3", "rm", f"s3://{bucket}/releases/{r}/", "--recursive", "--only-show-errors"],
+            env, False)
+
+
 def main():
     p = argparse.ArgumentParser(description="Deploy the storefront as a release.")
     p.add_argument("--bucket", help="default: collect-site-<COLLECT_SUFFIX>")
     p.add_argument("--dry-run", action="store_true", help="print the commands, run nothing")
+    p.add_argument("--allow-rollback", action="store_true",
+                   help="deploy even though this isn't the newest commit on main")
     args = p.parse_args()
 
     env = load_env()
@@ -71,6 +106,11 @@ def main():
     if git("status", "--porcelain", "--", "app"):
         sys.exit("app/ has uncommitted changes. Commit them first: a release is named after its commit.")
     release = git("rev-parse", "--short=12", "HEAD")
+    head, tip = git("rev-parse", "HEAD"), newest_on_main()
+    if head != tip and not args.allow_rollback:
+        sys.exit(f"This is commit {head[:12]}, but the newest on main is {(tip or 'unknown')[:12]}.\n"
+                 "Deploying it would put an older site live. If that's what you want, "
+                 "add --allow-rollback.")
 
     page = (APP / "index.html").read_text(encoding="utf-8")
     if page.count(BASE_TAG) != 1:
@@ -87,6 +127,8 @@ def main():
              "--content-type", "text/html; charset=utf-8", "--cache-control", PAGE_CACHE],
             env, args.dry_run)
     print(f"\nDone. Customers get release {release} within a minute.")
+    if not args.dry_run:
+        prune(bucket, release, env)
 
 
 if __name__ == "__main__":
