@@ -10,6 +10,10 @@ permissions:
   id-token: write # lets the job ask GitHub for an OIDC token
   contents: read
 
+concurrency:
+  group: site
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
