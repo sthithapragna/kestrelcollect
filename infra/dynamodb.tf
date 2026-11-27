@@ -55,6 +55,11 @@ resource "aws_dynamodb_table" "bookings" {
     type = "S"
   }
 
+  attribute {
+    name = "store_day"
+    type = "S"
+  }
+
   # "My bookings": one customer's bookings, in slot order.
   global_secondary_index {
     name            = "by_customer"
@@ -62,6 +67,22 @@ resource "aws_dynamodb_table" "bookings" {
 
     key_schema {
       attribute_name = "customer_id"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "slot_start"
+      key_type       = "RANGE"
+    }
+  }
+
+  # Grace's list: one store's bookings for one UK day ("0023#2026-10-24").
+  global_secondary_index {
+    name            = "by_store_day"
+    projection_type = "ALL"
+
+    key_schema {
+      attribute_name = "store_day"
       key_type       = "HASH"
     }
 
