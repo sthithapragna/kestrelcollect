@@ -7,6 +7,15 @@ data "aws_cloudfront_response_headers_policy" "security" {
   name = "Managed-SecurityHeadersPolicy"
 }
 
+data "aws_cloudfront_cache_policy" "disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+# Everything the browser sent, except Host: API Gateway needs its own.
+data "aws_cloudfront_origin_request_policy" "all_except_host" {
+  name = "Managed-AllViewerExceptHostHeader"
+}
+
 # Made by the Free plan in episode 05. The plan owns it, so we only refer to it.
 data "aws_wafv2_web_acl" "free_plan" {
   name  = var.web_acl_name
@@ -51,6 +60,19 @@ resource "aws_cloudfront_distribution" "storefront" {
     origin_access_control_id = aws_cloudfront_origin_access_control.site.id
   }
 
+  # ---- add inside resource "aws_cloudfront_distribution" "storefront", after the S3 origin ----
+  origin {
+    origin_id   = "api"
+    domain_name = replace(aws_apigatewayv2_api.http.api_endpoint, "https://", "")
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
   default_cache_behavior {
     target_origin_id           = local.origin_id
     viewer_protocol_policy     = "redirect-to-https"
@@ -64,6 +86,20 @@ resource "aws_cloudfront_distribution" "storefront" {
       event_type   = "viewer-request"
       function_arn = aws_cloudfront_function.routing.arn
     }
+  }
+
+  # /api/* goes to API Gateway: never cached, and no edge function, so the
+  # deep-link rule from episode 05 can't turn /api/stores into index.html.
+  ordered_cache_behavior {
+    path_pattern               = "/api/*"
+    target_origin_id           = "api"
+    viewer_protocol_policy     = "https-only"
+    allowed_methods            = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods             = ["GET", "HEAD"]
+    compress                   = true
+    cache_policy_id            = data.aws_cloudfront_cache_policy.disabled.id
+    origin_request_policy_id   = data.aws_cloudfront_origin_request_policy.all_except_host.id
+    response_headers_policy_id = data.aws_cloudfront_response_headers_policy.security.id
   }
 
   restrictions {

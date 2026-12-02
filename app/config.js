@@ -6,4 +6,4 @@
 //           (episode 15), or "" once the API is served from this site's
 //           own domain under /api.
 export const MODE = "live";
-export const API_BASE = "https://nqau4bqz7h.execute-api.us-east-1.amazonaws.com";
+export const API_BASE = "";
