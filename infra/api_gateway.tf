@@ -3,6 +3,11 @@
 resource "aws_apigatewayv2_api" "http" {
   name          = "collect-http-api"
   protocol_type = "HTTP"
+
+  cors_configuration {
+    allow_methods = ["GET"]
+    allow_origins = ["*"]
+  }
 }
 
 resource "aws_apigatewayv2_integration" "api" {
