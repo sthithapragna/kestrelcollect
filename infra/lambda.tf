@@ -37,12 +37,20 @@ resource "aws_iam_role_policy" "api_data" {
   policy = jsonencode({
     Version = "2012-10-17"
 
-    Statement = [{
-      Sid      = "ReadStores"
-      Effect   = "Allow"
-      Action   = ["dynamodb:GetItem", "dynamodb:Scan"]
-      Resource = aws_dynamodb_table.stores.arn
-    }]
+    Statement = [
+      {
+        Sid      = "ReadStores"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:Scan"]
+        Resource = aws_dynamodb_table.stores.arn
+      },
+      {
+        Sid      = "ReadSlots"
+        Effect   = "Allow"
+        Action   = "dynamodb:Query"
+        Resource = aws_dynamodb_table.slots.arn
+      },
+    ]
   })
 }
 
