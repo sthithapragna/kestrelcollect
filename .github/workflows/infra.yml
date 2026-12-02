@@ -36,6 +36,10 @@ jobs:
           aws-region: us-east-1
           mask-aws-account-id: true
 
+      - name: Build the API package
+        working-directory: .
+        run: python3 tools/build_api.py
+
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: "1.16.6"
