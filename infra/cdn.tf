@@ -7,6 +7,15 @@ data "aws_cloudfront_response_headers_policy" "security" {
   name = "Managed-SecurityHeadersPolicy"
 }
 
+data "aws_cloudfront_cache_policy" "disabled" {
+  name = "Managed-CachingDisabled"
+}
+
+# Everything the browser sent, except Host: API Gateway needs its own.
+data "aws_cloudfront_origin_request_policy" "all_except_host" {
+  name = "Managed-AllViewerExceptHostHeader"
+}
+
 # Made by the Free plan in episode 05. The plan owns it, so we only refer to it.
 data "aws_wafv2_web_acl" "free_plan" {
   name  = var.web_acl_name
