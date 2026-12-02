@@ -60,6 +60,19 @@ resource "aws_cloudfront_distribution" "storefront" {
     origin_access_control_id = aws_cloudfront_origin_access_control.site.id
   }
 
+  # ---- add inside resource "aws_cloudfront_distribution" "storefront", after the S3 origin ----
+  origin {
+    origin_id   = "api"
+    domain_name = replace(aws_apigatewayv2_api.http.api_endpoint, "https://", "")
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
   default_cache_behavior {
     target_origin_id           = local.origin_id
     viewer_protocol_policy     = "redirect-to-https"
