@@ -81,13 +81,4 @@ resource "aws_lambda_function" "api" {
   depends_on = [aws_cloudwatch_log_group.api, aws_iam_role_policy_attachment.api_logs]
 }
 
-# A public HTTPS address for the function, until API Gateway replaces it in
-# episode 15. Every route it serves today is meant to be public.
-resource "aws_lambda_function_url" "api" {
-  function_name      = aws_lambda_function.api.function_name
-  authorization_type = "NONE"
-}
 
-output "api_url" {
-  value = aws_lambda_function_url.api.function_url
-}
