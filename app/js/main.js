@@ -1,5 +1,6 @@
-import { getStores, getSlots, isSample } from "./api.js";
-import { bookableDays, formatDay, formatTime, CLOSE_MINUTES,collectionHours } from "./time.js";
+import { getStores, getSlots, createBooking, getBookings, isSample } from "./api.js";
+import { signIn, finishSignIn, currentUser, signOut } from "./auth.js";
+import { bookableDays, collectionHours, formatDay, formatTime, CLOSE_MINUTES } from "./time.js";
 
 const view = document.getElementById("view");
 let storesCache = null;
@@ -9,6 +10,7 @@ const routes = [
   [/^\/stores\/(\d{4})\/?$/, store],
   [/^\/bookings\/?$/, bookings],
   [/^\/assistant\/?$/, assistant],
+  [/^\/auth\/callback$/, authCallback],
 ];
 
 function esc(s) {
@@ -22,6 +24,7 @@ async function stores() {
 
 async function render() {
   const path = location.pathname;
+  account();
   document.querySelectorAll("nav a").forEach(a =>
     a.toggleAttribute("aria-current", a.getAttribute("href") === path ||
       (a.getAttribute("href") === "/" && path.startsWith("/stores"))));
@@ -63,6 +66,16 @@ async function store(id, day) {
   const chosen = new URLSearchParams(location.search).get("day");
   day = days.includes(chosen) ? chosen : days[0];
   document.title = `${s.name} - Kestrel Collect`;
+  if (!isSample && !currentUser()) {
+    view.innerHTML = `
+      <a class="back" href="/" data-link>All stores</a>
+      <h1>${esc(s.name)}</h1>
+      <div class="placeholder">
+        <p>Sign in to see and book collection slots.</p>
+        <p><button type="button" class="primary" data-signin>Sign in</button></p>
+      </div>`;
+    return;
+  }
   const slots = await getSlots(s, day);
   const now = Date.now();
   view.innerHTML = `
@@ -88,18 +101,66 @@ async function store(id, day) {
         </li>`;
       }).join("")}
     </ul>`;
-  view.querySelectorAll("[data-book]").forEach(b => b.addEventListener("click", () =>
-    toast("Booking needs you to sign in. Sign-in arrives in episode 16.")));
+  view.querySelectorAll("[data-book]").forEach(b => b.addEventListener("click", () => book(s, b)));
 }
 
-function bookings() {
+async function book(s, button) {
+  if (isSample) return toast("Sample data: booking needs the live API.");
+  button.disabled = true;
+  try {
+    const booking = await createBooking(s, button.dataset.book);
+    const start = new Date(booking.slot_start);
+    toast(`Booked: ${s.name}, ${formatDay(booking.store_day.split("#")[1], "long")}, ${formatTime(start)}.`);
+    await render();
+  } catch (err) {
+    if (err.status === 401) return signIn();
+    toast(err.message);
+    button.disabled = false;
+  }
+}
+
+async function bookings() {
   document.title = "My bookings - Kestrel Collect";
+  if (isSample || !currentUser()) {
+    view.innerHTML = `
+      <h1>My bookings</h1>
+      <div class="placeholder">
+        <p>Sign in to see your bookings.</p>
+        ${isSample ? `<p class="muted">Sample data: bookings need the live API.</p>`
+                   : `<p><button type="button" class="primary" data-signin>Sign in</button></p>`}
+      </div>`;
+    return;
+  }
+  const [list, all] = await Promise.all([getBookings(), stores()]);
+  const names = Object.fromEntries(all.map(x => [x.store_id, x.name]));
   view.innerHTML = `
     <h1>My bookings</h1>
-    <div class="placeholder">
-      <p>Sign in to see your bookings.</p>
-      <p class="muted">Sign-in arrives in Level 2, episode 16.</p>
-    </div>`;
+    ${list.length ? `<ul class="bookings">
+      ${list.map(b => {
+        const start = new Date(b.slot_start);
+        return `<li class="booking">
+          <span class="booking-store">${esc(names[b.store_id] ?? `Store ${b.store_id}`)}</span>
+          <span class="booking-when">${formatDay(b.store_day.split("#")[1], "long")}, ${formatTime(start)}</span>
+          <span class="booking-status">${esc(b.status.toLowerCase())}</span>
+        </li>`;
+      }).join("")}
+    </ul>` : `<div class="placeholder"><p>No bookings yet.</p><p><a href="/" data-link>Choose a store</a></p></div>`}`;
+}
+
+async function authCallback() {
+  view.innerHTML = `<p class="muted">Signing you in...</p>`;
+  const next = await finishSignIn();
+  history.replaceState({}, "", next);
+  return render();
+}
+
+function account() {
+  const el = document.getElementById("account");
+  if (isSample) { el.innerHTML = ""; return; }
+  const user = currentUser();
+  el.innerHTML = user
+    ? `<span class="who">${esc(user.email)}</span> <button type="button" class="link" data-signout>Sign out</button>`
+    : `<button type="button" class="link" data-signin>Sign in</button>`;
 }
 
 function assistant() {
@@ -136,6 +197,8 @@ function toast(msg) {
 }
 
 document.addEventListener("click", e => {
+  if (e.target.closest("[data-signin]")) return signIn();
+  if (e.target.closest("[data-signout]")) return signOut();
   const a = e.target.closest("a[data-link]");
   if (!a || e.metaKey || e.ctrlKey || e.shiftKey) return;
   e.preventDefault();

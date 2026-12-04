@@ -7,3 +7,10 @@
 //           own domain under /api.
 export const MODE = "live";
 export const API_BASE = "";
+
+// Sign-in (episode 16): the Cognito managed login address and the app
+// client's ID. Neither is secret: every visitor's browser needs both.
+export const AUTH = {
+  url: "https://kestrel-collect-oy79kd.auth.us-east-1.amazoncognito.com",
+  clientId: "2fb1d28jpo89cjddfvrd0dmkoh",
+};

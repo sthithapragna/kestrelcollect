@@ -12,6 +12,19 @@ resource "aws_apigatewayv2_integration" "api" {
   payload_format_version = "2.0"
 }
 
+# Checks the Cognito access token before our code ever runs.
+resource "aws_apigatewayv2_authorizer" "cognito" {
+  api_id           = aws_apigatewayv2_api.http.id
+  name             = "cognito"
+  authorizer_type  = "JWT"
+  identity_sources = ["$request.header.Authorization"]
+
+  jwt_configuration {
+    issuer   = "https://${aws_cognito_user_pool.users.endpoint}"
+    audience = [aws_cognito_user_pool_client.web.id]
+  }
+}
+
 resource "aws_apigatewayv2_route" "api" {
   for_each = toset([
     "GET /api/health",
@@ -22,6 +35,21 @@ resource "aws_apigatewayv2_route" "api" {
   api_id    = aws_apigatewayv2_api.http.id
   route_key = each.key
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
+}
+
+# The bookings: a signed-in customer only.
+resource "aws_apigatewayv2_route" "signed_in" {
+  for_each = toset([
+    "POST /api/bookings",
+    "GET /api/bookings",
+    "GET /api/bookings/{booking_id}",
+  ])
+
+  api_id             = aws_apigatewayv2_api.http.id
+  route_key          = each.key
+  target             = "integrations/${aws_apigatewayv2_integration.api.id}"
+  authorization_type = "JWT"
+  authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
 }
 
 # The default stage: no stage name in the URL, and every change goes live.
