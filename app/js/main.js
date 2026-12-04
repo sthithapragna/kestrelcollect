@@ -1,4 +1,4 @@
-import { getStores, getSlots, createBooking, getBookings, isSample } from "./api.js";
+import { getStores, getSlots, createBooking, getBookings, getBooking, getStoreOrders, setStatus, isSample } from "./api.js";
 import { signIn, finishSignIn, currentUser, signOut } from "./auth.js";
 import { bookableDays, collectionHours, formatDay, formatTime, CLOSE_MINUTES } from "./time.js";
 
@@ -9,6 +9,8 @@ const routes = [
   [/^\/$/, home],
   [/^\/stores\/(\d{4})\/?$/, store],
   [/^\/bookings\/?$/, bookings],
+  [/^\/bookings\/([0-9A-Z]{26})$/, bookingPage],
+  [/^\/staff\/?$/, staffPage],
   [/^\/assistant\/?$/, assistant],
   [/^\/auth\/callback$/, authCallback],
 ];
@@ -139,12 +141,72 @@ async function bookings() {
       ${list.map(b => {
         const start = new Date(b.slot_start);
         return `<li class="booking">
-          <span class="booking-store">${esc(names[b.store_id] ?? `Store ${b.store_id}`)}</span>
+          <a class="booking-store" href="/bookings/${b.booking_id}" data-link>${esc(names[b.store_id] ?? `Store ${b.store_id}`)}</a>
           <span class="booking-when">${formatDay(b.store_day.split("#")[1], "long")}, ${formatTime(start)}</span>
           <span class="booking-status">${esc(b.status.toLowerCase())}</span>
         </li>`;
       }).join("")}
     </ul>` : `<div class="placeholder"><p>No bookings yet.</p><p><a href="/" data-link>Choose a store</a></p></div>`}`;
+}
+
+async function bookingPage(id) {
+  document.title = "Booking - Kestrel Collect";
+  if (isSample || !currentUser()) return bookings();
+  let b;
+  try {
+    b = await getBooking(id);
+  } catch (err) {
+    if (err.status === 404) {
+      view.innerHTML = `<h1>We can't find that booking</h1><p><a href="/bookings" data-link>My bookings</a></p>`;
+      return;
+    }
+    throw err;
+  }
+  const all = await stores();
+  const store = all.find(x => x.store_id === b.store_id);
+  const start = new Date(b.slot_start);
+  view.innerHTML = `
+    <a class="back" href="/bookings" data-link>My bookings</a>
+    <h1>${esc(store?.name ?? `Store ${b.store_id}`)}</h1>
+    <dl class="details">
+      <dt>When</dt><dd>${formatDay(b.store_day.split("#")[1], "long")}, ${formatTime(start)} to ${formatTime(new Date(start.getTime() + 3600_000))}</dd>
+      <dt>Status</dt><dd class="cap">${esc(b.status.toLowerCase())}</dd>
+      <dt>Reference</dt><dd class="mono">${esc(b.booking_id)}</dd>
+    </dl>`;
+}
+
+// Staff groups look like staff-0023. The API checks them again on every call.
+function staffStores() {
+  return (currentUser()?.["cognito:groups"] ?? []).filter(g => g.startsWith("staff-")).map(g => g.slice(6));
+}
+
+async function staffPage() {
+  document.title = "Store orders - Kestrel Collect";
+  const mine = staffStores();
+  if (isSample || !mine.length) return notFound();
+  const storeId = mine[0];
+  const day = bookableDays()[0];
+  const [orders, all] = await Promise.all([getStoreOrders(storeId, day), stores()]);
+  const name = all.find(x => x.store_id === storeId)?.name ?? `Store ${storeId}`;
+  const next = { BOOKED: "PICKING", PICKING: "READY", READY: "COLLECTED" };
+  const live = orders.filter(o => o.status !== "CANCELLED");
+  view.innerHTML = `
+    <h1>${esc(name)}: today's orders</h1>
+    <p class="sub">${live.length} orders for ${formatDay(day, "long")}.</p>
+    <ul class="bookings">
+      ${live.map(o => `<li class="booking">
+        <span class="booking-store">${formatTime(new Date(o.slot_start))}</span>
+        <span class="booking-when mono">${esc(o.booking_id)}</span>
+        <span class="booking-status">${next[o.status]
+          ? `<button type="button" class="link" data-status="${next[o.status]}" data-id="${o.booking_id}">${esc(next[o.status].toLowerCase())}</button>`
+          : esc(o.status.toLowerCase())}</span>
+      </li>`).join("")}
+    </ul>`;
+  view.querySelectorAll("[data-status]").forEach(b => b.addEventListener("click", async () => {
+    b.disabled = true;
+    try { await setStatus(b.dataset.id, b.dataset.status); await render(); }
+    catch (err) { toast(err.message); b.disabled = false; }
+  }));
 }
 
 async function authCallback() {
@@ -158,8 +220,9 @@ function account() {
   const el = document.getElementById("account");
   if (isSample) { el.innerHTML = ""; return; }
   const user = currentUser();
+  const staff = staffStores().length ? `<a href="/staff" data-link>Store orders</a>` : "";
   el.innerHTML = user
-    ? `<span class="who">${esc(user.email)}</span> <button type="button" class="link" data-signout>Sign out</button>`
+    ? `${staff}<span class="who">${esc(user.email)}</span> <button type="button" class="link" data-signout>Sign out</button>`
     : `<button type="button" class="link" data-signin>Sign in</button>`;
 }
 
