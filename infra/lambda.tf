@@ -50,6 +50,18 @@ resource "aws_iam_role_policy" "api_data" {
         Action   = "dynamodb:Query"
         Resource = aws_dynamodb_table.slots.arn
       },
+      {
+        Sid      = "Bookings"
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+        Resource = aws_dynamodb_table.bookings.arn
+      },
+      {
+        Sid      = "MyBookings"
+        Effect   = "Allow"
+        Action   = "dynamodb:Query"
+        Resource = "${aws_dynamodb_table.bookings.arn}/index/by_customer"
+      },
     ]
   })
 }
@@ -73,8 +85,9 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      STORES_TABLE = aws_dynamodb_table.stores.name
-      SLOTS_TABLE  = aws_dynamodb_table.slots.name
+      STORES_TABLE   = aws_dynamodb_table.stores.name
+      SLOTS_TABLE    = aws_dynamodb_table.slots.name
+      BOOKINGS_TABLE = aws_dynamodb_table.bookings.name
     }
   }
 
