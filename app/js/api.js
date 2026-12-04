@@ -1,13 +1,25 @@
 import { MODE, API_BASE } from "../config.js";
 import { ukToUtc, FIRST_HOUR, LAST_HOUR } from "./time.js";
+import { accessToken } from "./auth.js";
 
 export const isSample = MODE === "sample";
 
-async function getJson(path) {
-  const res = await fetch(path, { headers: { Accept: "application/json" } });
-  if (!res.ok) throw new Error(`${res.status} ${res.statusText} from ${path}`);
-  return res.json();
+// Signed-in calls carry the access token. Errors keep the API's own message.
+async function request(path, options = {}) {
+  const headers = { Accept: "application/json", ...options.headers };
+  const token = accessToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const res = await fetch(path, { ...options, headers });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(body.error || body.message || `${res.status} ${res.statusText} from ${path}`);
+    err.status = res.status;
+    throw err;
+  }
+  return body;
 }
+
+const getJson = path => request(path);
 
 export async function getStores() {
   const stores = isSample
@@ -40,4 +52,18 @@ function sampleBooked(key, capacity) {
   h ^= h >>> 16; h = Math.imul(h, 0x85ebca6b); h ^= h >>> 13; h = Math.imul(h, 0xc2b2ae35); h ^= h >>> 16;
   const r = (h >>> 0) / 4294967296;
   return r > 0.82 ? capacity : Math.floor(r * capacity * 1.1);
+}
+
+// Book a slot: { store_id, slot_start } -> the new booking
+export async function createBooking(store, slotStart) {
+  return request(`${API_BASE}/api/bookings`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ store_id: store.store_id, slot_start: slotStart }),
+  });
+}
+
+// The signed-in customer's bookings, oldest slot first
+export async function getBookings() {
+  return request(`${API_BASE}/api/bookings`);
 }
