@@ -29,7 +29,6 @@ resource "aws_apigatewayv2_route" "api" {
   for_each = toset([
     "GET /api/health",
     "GET /api/stores",
-    "GET /api/stores/{store_id}/slots",
   ])
 
   api_id    = aws_apigatewayv2_api.http.id
@@ -43,6 +42,7 @@ resource "aws_apigatewayv2_route" "signed_in" {
     "POST /api/bookings",
     "GET /api/bookings",
     "GET /api/bookings/{booking_id}",
+    "GET /api/stores/{store_id}/slots",
   ])
 
   api_id             = aws_apigatewayv2_api.http.id
@@ -50,6 +50,11 @@ resource "aws_apigatewayv2_route" "signed_in" {
   target             = "integrations/${aws_apigatewayv2_integration.api.id}"
   authorization_type = "JWT"
   authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
+}
+
+moved {
+  from = aws_apigatewayv2_route.api["GET /api/stores/{store_id}/slots"]
+  to   = aws_apigatewayv2_route.signed_in["GET /api/stores/{store_id}/slots"]
 }
 
 # The default stage: no stage name in the URL, and every change goes live.
