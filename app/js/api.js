@@ -67,3 +67,22 @@ export async function createBooking(store, slotStart) {
 export async function getBookings() {
   return request(`${API_BASE}/api/bookings`);
 }
+
+// One booking, by its ID
+export async function getBooking(id) {
+  return request(`${API_BASE}/api/bookings/${encodeURIComponent(id)}`);
+}
+
+// Staff: one store's orders for one UK date
+export async function getStoreOrders(storeId, dateStr) {
+  return request(`${API_BASE}/api/staff/stores/${encodeURIComponent(storeId)}/bookings?date=${dateStr}`);
+}
+
+// Staff: move an order on to its next status
+export async function setStatus(bookingId, status) {
+  return request(`${API_BASE}/api/staff/bookings/${encodeURIComponent(bookingId)}/status`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+}
