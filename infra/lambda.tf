@@ -29,7 +29,7 @@ resource "aws_iam_role_policy_attachment" "api_logs" {
   policy_arn = "arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole"
 }
 
-# Reading the stores.
+# Exactly the calls the code makes, on exactly these tables.
 resource "aws_iam_role_policy" "api_data" {
   name = "collect-api-data"
   role = aws_iam_role.api.id
@@ -45,7 +45,7 @@ resource "aws_iam_role_policy" "api_data" {
         Resource = aws_dynamodb_table.stores.arn
       },
       {
-        Sid      = "ReadSlots"
+        Sid      = "ReadAndCountSlots"
         Effect   = "Allow"
         Action   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem"]
         Resource = aws_dynamodb_table.slots.arn
@@ -53,14 +53,18 @@ resource "aws_iam_role_policy" "api_data" {
       {
         Sid      = "Bookings"
         Effect   = "Allow"
-        Action   = ["dynamodb:GetItem", "dynamodb:PutItem"]
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.bookings.arn
       },
       {
-        Sid      = "MyBookings"
-        Effect   = "Allow"
-        Action   = "dynamodb:Query"
-        Resource = "${aws_dynamodb_table.bookings.arn}/index/by_customer"
+        Sid    = "MyBookingsAndStoreOrders"
+        Effect = "Allow"
+        Action = "dynamodb:Query"
+
+        Resource = [
+          "${aws_dynamodb_table.bookings.arn}/index/by_customer",
+          "${aws_dynamodb_table.bookings.arn}/index/by_store_day",
+        ]
       },
     ]
   })
@@ -93,5 +97,3 @@ resource "aws_lambda_function" "api" {
 
   depends_on = [aws_cloudwatch_log_group.api, aws_iam_role_policy_attachment.api_logs]
 }
-
-

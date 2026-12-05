@@ -12,10 +12,13 @@ import app
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 
-def call(path, date_param=None, method="GET", body=None, customer=None):
+def call(path, date_param=None, method="GET", body=None, customer=None, groups=None):
     context = {"http": {"method": method}}
     if customer:
-        context["authorizer"] = {"jwt": {"claims": {"sub": customer}}}
+        claims = {"sub": customer}
+        if groups:
+            claims["cognito:groups"] = "[" + " ".join(groups) + "]"   # as API Gateway sends it
+        context["authorizer"] = {"jwt": {"claims": claims}}
     event = {"rawPath": path, "requestContext": context,
              "queryStringParameters": {"date": date_param} if date_param else None,
              "body": json.dumps(body) if body is not None else None}
@@ -52,10 +55,13 @@ def tables(monkeypatch):
             TableName="collect-bookings", BillingMode="PAY_PER_REQUEST",
             KeySchema=[{"AttributeName": "booking_id", "KeyType": "HASH"}],
             AttributeDefinitions=[{"AttributeName": a, "AttributeType": "S"}
-                                  for a in ("booking_id", "customer_id", "slot_start")],
+                                  for a in ("booking_id", "customer_id", "slot_start", "store_day")],
             GlobalSecondaryIndexes=[{
                 "IndexName": "by_customer", "Projection": {"ProjectionType": "ALL"},
                 "KeySchema": [{"AttributeName": "customer_id", "KeyType": "HASH"},
+                              {"AttributeName": "slot_start", "KeyType": "RANGE"}]}, {
+                "IndexName": "by_store_day", "Projection": {"ProjectionType": "ALL"},
+                "KeySchema": [{"AttributeName": "store_day", "KeyType": "HASH"},
                               {"AttributeName": "slot_start", "KeyType": "RANGE"}]}])
         for store in json.loads((ROOT / "app/sample/stores.json").read_text()):
             stores.put_item(Item=store)
@@ -163,3 +169,39 @@ def test_one_booking_by_id():
     booking = book("alice")[1]
     assert call(f"/api/bookings/{booking['booking_id']}", customer="alice") == (200, booking)
     assert call("/api/bookings/01ARZ3NDEKTSV4RRFFQ69G5FAV", customer="alice")[0] == 404
+
+
+def test_someone_elses_booking_is_not_found():
+    booking = book("alice")[1]
+    assert call(f"/api/bookings/{booking['booking_id']}", customer="bob") == (404, {"error": "no such booking"})
+
+
+def test_store_staff_can_see_a_booking_at_their_store():
+    booking = book("alice")[1]
+    assert call(f"/api/bookings/{booking['booking_id']}", customer="grace", groups=["staff-0023"])[0] == 200
+    assert call(f"/api/bookings/{booking['booking_id']}", customer="sam", groups=["staff-0047"])[0] == 404
+
+
+def test_staff_list_their_own_store_only():
+    book("alice"); book("bob", start="2026-10-24T09:00:00Z")
+    status, orders = call("/api/staff/stores/0023/bookings", "2026-10-24", customer="grace", groups=["staff-0023"])
+    assert status == 200 and {o["customer_id"] for o in orders} == {"alice", "bob"}
+    assert call("/api/staff/stores/0047/bookings", "2026-10-24", customer="grace", groups=["staff-0023"])[0] == 403
+    assert call("/api/staff/stores/0023/bookings", "2026-10-24", customer="alice")[0] == 403
+
+
+def test_staff_move_an_order_on_one_step_at_a_time():
+    booking_id = book("alice")[1]["booking_id"]
+    path = f"/api/staff/bookings/{booking_id}/status"
+    grace = {"customer": "grace", "groups": ["staff-0023"], "method": "POST"}
+    assert call(path, body={"status": "READY"}, **grace)[0] == 409          # can't skip picking
+    status, updated = call(path, body={"status": "PICKING"}, **grace)
+    assert status == 200 and updated["status"] == "PICKING"
+    assert call(path, body={"status": "READY"}, customer="sam", groups=["staff-0047"], method="POST")[0] == 404
+    assert call(path, body={"status": "READY"}, customer="alice", method="POST")[0] == 404
+
+
+def test_groups_claim_parsing():
+    event = {"requestContext": {"authorizer": {"jwt": {"claims": {"cognito:groups": "[staff-0023 staff-0047 admins]"}}}}}
+    assert app.staff_stores(event) == {"0023", "0047"}
+    assert app.staff_stores({"requestContext": {}}) == set()
