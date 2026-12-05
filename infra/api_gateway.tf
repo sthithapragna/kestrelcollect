@@ -25,6 +25,7 @@ resource "aws_apigatewayv2_authorizer" "cognito" {
   }
 }
 
+# Open to anyone: health and the store list, nothing else (requirement 2.1).
 resource "aws_apigatewayv2_route" "api" {
   for_each = toset([
     "GET /api/health",
@@ -36,13 +37,15 @@ resource "aws_apigatewayv2_route" "api" {
   target    = "integrations/${aws_apigatewayv2_integration.api.id}"
 }
 
-# The bookings: a signed-in customer only.
+# Everything else: a signed-in customer only.
 resource "aws_apigatewayv2_route" "signed_in" {
   for_each = toset([
+    "GET /api/stores/{store_id}/slots",
     "POST /api/bookings",
     "GET /api/bookings",
     "GET /api/bookings/{booking_id}",
-    "GET /api/stores/{store_id}/slots",
+    "GET /api/staff/stores/{store_id}/bookings",
+    "POST /api/staff/bookings/{booking_id}/status",
   ])
 
   api_id             = aws_apigatewayv2_api.http.id
@@ -52,6 +55,8 @@ resource "aws_apigatewayv2_route" "signed_in" {
   authorizer_id      = aws_apigatewayv2_authorizer.cognito.id
 }
 
+# The slots route moves between the two lists. This tells Terraform it's the
+# same route, changed in place, rather than one deleted and one created.
 moved {
   from = aws_apigatewayv2_route.api["GET /api/stores/{store_id}/slots"]
   to   = aws_apigatewayv2_route.signed_in["GET /api/stores/{store_id}/slots"]

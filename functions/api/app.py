@@ -21,6 +21,7 @@ FIRST_HOUR, LAST_HOUR = 8, 19   # first and last slot start, UK time
 DAYS_AHEAD = 6                  # today plus the next 6 days
 CLOSES_BEFORE = timedelta(hours=1)
 ACTIVE = {"BOOKED", "PICKING", "READY"}
+NEXT_STATUS = {"BOOKED": "PICKING", "PICKING": "READY", "READY": "COLLECTED"}
 MAX_ACTIVE = 2
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
@@ -49,10 +50,23 @@ def respond(status, body):
     }
 
 
+def claims_of(event):
+    return event["requestContext"].get("authorizer", {}).get("jwt", {}).get("claims", {})
+
+
 def customer_id(event):
     """Who's calling: the user's ID from the token that API Gateway already checked."""
-    claims = event["requestContext"].get("authorizer", {}).get("jwt", {}).get("claims", {})
-    return claims.get("sub")
+    return claims_of(event).get("sub")
+
+
+def staff_stores(event):
+    """The stores this person works at, from their Cognito groups: staff-0023 means Leeds.
+
+    API Gateway passes a list claim as one string, like "[staff-0023 staff-0047]".
+    """
+    raw = claims_of(event).get("cognito:groups", "")
+    groups = raw if isinstance(raw, list) else raw.strip("[]").replace(",", " ").split()
+    return {g.removeprefix("staff-") for g in groups if g.startswith("staff-")}
 
 
 def json_body(event):
@@ -82,7 +96,7 @@ def handler(event, context):
 
     # Everything below needs a signed-in customer.
     customer = customer_id(event)
-    if path.startswith("/api/bookings") and not customer:
+    if path.startswith(("/api/bookings", "/api/staff")) and not customer:
         return respond(401, {"error": "sign in first"})
     if route == ("POST", "/api/bookings"):
         body = json_body(event)
@@ -93,7 +107,18 @@ def handler(event, context):
         return respond(200, my_bookings(customer))
     match = re.fullmatch(r"/api/bookings/([0-9A-Z]{26})", path)
     if match and method == "GET":
-        return get_booking(match.group(1))
+        return get_booking(match.group(1), customer, staff_stores(event))
+
+    # Staff routes: only for the store you work at.
+    match = re.fullmatch(r"/api/staff/stores/(\d{4})/bookings", path)
+    if match and method == "GET":
+        return store_orders(match.group(1), query.get("date"), staff_stores(event))
+    match = re.fullmatch(r"/api/staff/bookings/([0-9A-Z]{26})/status", path)
+    if match and method == "POST":
+        body = json_body(event)
+        if body is None:
+            return respond(400, {"error": "send a JSON object"})
+        return advance_status(match.group(1), body.get("status"), staff_stores(event))
     return respond(404, {"error": "not found"})
 
 
@@ -206,8 +231,42 @@ def my_bookings(customer):
     return result["Items"]
 
 
-def get_booking(booking_id):
+def get_booking(booking_id, customer, stores):
     item = table("BOOKINGS_TABLE").get_item(Key={"booking_id": booking_id}).get("Item")
-    if not item:
+    # Someone else's booking looks exactly like one that doesn't exist: a 404,
+    # not a 403, so the answer doesn't confirm that the ID is real.
+    if not item or (item["customer_id"] != customer and item["store_id"] not in stores):
         return respond(404, {"error": "no such booking"})
     return respond(200, item)
+
+
+def store_orders(store_id, day_text, stores):
+    if store_id not in stores:
+        return respond(403, {"error": f"you don't work at store {store_id}"})
+    try:
+        day = date.fromisoformat(day_text or "")
+    except ValueError:
+        return respond(400, {"error": "date must be YYYY-MM-DD"})
+    result = table("BOOKINGS_TABLE").query(
+        IndexName="by_store_day", KeyConditionExpression=Key("store_day").eq(f"{store_id}#{day}"))
+    return respond(200, result["Items"])
+
+
+def advance_status(booking_id, status, stores):
+    bookings = table("BOOKINGS_TABLE")
+    item = bookings.get_item(Key={"booking_id": booking_id}).get("Item")
+    if not item or item["store_id"] not in stores:
+        return respond(404, {"error": "no such booking"})
+    if NEXT_STATUS.get(item["status"]) != status:
+        return respond(409, {"error": f"a {item['status']} booking can't become {status}"})
+    try:
+        updated = bookings.update_item(
+            Key={"booking_id": booking_id},
+            UpdateExpression="SET #s = :new, updated_at = :now",
+            ConditionExpression="#s = :old",   # nobody else moved it on meanwhile
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":new": status, ":old": item["status"], ":now": iso(utc_now())},
+            ReturnValues="ALL_NEW")
+    except bookings.meta.client.exceptions.ConditionalCheckFailedException:
+        return respond(409, {"error": "someone else updated that booking first"})
+    return respond(200, updated["Attributes"])
