@@ -47,7 +47,7 @@ resource "aws_iam_role_policy" "api_data" {
       {
         Sid      = "ReadAndCountSlots"
         Effect   = "Allow"
-        Action   = ["dynamodb:Query", "dynamodb:GetItem", "dynamodb:PutItem"]
+        Action   = ["dynamodb:Query", "dynamodb:UpdateItem"]
         Resource = aws_dynamodb_table.slots.arn
       },
       {
