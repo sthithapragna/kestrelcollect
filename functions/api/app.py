@@ -201,11 +201,17 @@ def create_booking(customer, store_id, slot_start):
     if sum(b["status"] in ACTIVE for b in mine) >= MAX_ACTIVE:
         return respond(409, {"error": f"you already have {MAX_ACTIVE} bookings on the go"})
 
+    # Take a place: DynamoDB checks there's room and adds one in a single step,
+    # so two requests can't both see the last place and both take it.
     slots = table("SLOTS_TABLE")
-    row = slots.get_item(Key={"store_id": store_id, "slot_start": slot_start}).get("Item", {})
-    capacity = row.get("capacity", store["capacity"])
-    booked = row.get("booked", 0)
-    if booked >= capacity:
+    try:
+        slots.update_item(
+            Key={"store_id": store_id, "slot_start": slot_start},
+            UpdateExpression="SET #c = if_not_exists(#c, :cap), #b = if_not_exists(#b, :zero) + :one",
+            ConditionExpression="attribute_not_exists(#b) OR #b < #c",
+            ExpressionAttributeNames={"#c": "capacity", "#b": "booked"},   # capacity is a reserved word
+            ExpressionAttributeValues={":cap": store["capacity"], ":zero": 0, ":one": 1})
+    except slots.meta.client.exceptions.ConditionalCheckFailedException:
         return respond(409, {"error": "that slot is full"})
 
     now = iso(utc_now())
@@ -219,9 +225,9 @@ def create_booking(customer, store_id, slot_start):
         "created_at": now,
         "updated_at": now,
     }
+    # Two separate writes: if this one failed, the place taken above would stay
+    # taken with no booking in it. Episode 19 makes them one.
     table("BOOKINGS_TABLE").put_item(Item=booking)
-    slots.put_item(Item={"store_id": store_id, "slot_start": slot_start,
-                         "capacity": capacity, "booked": booked + 1})
     return respond(201, booking)
 
 

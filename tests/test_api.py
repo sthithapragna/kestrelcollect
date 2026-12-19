@@ -139,6 +139,31 @@ def test_a_full_slot_says_so():
     assert book("d") == (409, {"error": "that slot is full"})
 
 
+def test_the_last_place_goes_to_one_customer(monkeypatch):
+    # One place left. Bob's request arrives while Alice's is between checking
+    # the slot and saving her booking: the moment two requests at once share.
+    app.table("SLOTS_TABLE").update_item(
+        Key={"store_id": "0023", "slot_start": "2026-10-24T08:00:00Z"},
+        UpdateExpression="SET booked = :seven", ExpressionAttributeValues={":seven": 7})
+    bookings = app.table("BOOKINGS_TABLE")
+    save = bookings.put_item
+    results, bob_sent = [], []
+
+    def save_after_bob(**kwargs):
+        if not bob_sent:
+            bob_sent.append(True)
+            results.append(book("bob")[0])
+        return save(**kwargs)
+
+    monkeypatch.setattr(bookings, "put_item", save_after_bob)
+    results.append(book("alice")[0])
+    assert sorted(results) == [201, 409]
+    slots = call("/api/stores/0023/slots", "2026-10-24")[1]
+    assert slots[1]["booked"] == 8
+    orders = call("/api/staff/stores/0023/bookings", "2026-10-24", customer="grace", groups=["staff-0023"])[1]
+    assert len(orders) == 1
+
+
 def test_two_bookings_on_the_go_at_most():
     assert book("alice")[0] == 201
     assert book("alice", start="2026-10-24T09:00:00Z")[0] == 201
