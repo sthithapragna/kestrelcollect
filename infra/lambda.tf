@@ -95,9 +95,9 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      STORES_TABLE   = aws_dynamodb_table.stores.name
-      SLOTS_TABLE    = aws_dynamodb_table.slots.name
-      BOOKINGS_TABLE = aws_dynamodb_table.bookings.name
+      STORES_TABLE    = aws_dynamodb_table.stores.name
+      SLOTS_TABLE     = aws_dynamodb_table.slots.name
+      BOOKINGS_TABLE  = aws_dynamodb_table.bookings.name
       CUSTOMERS_TABLE = aws_dynamodb_table.customers.name
     }
   }
