@@ -57,6 +57,12 @@ resource "aws_iam_role_policy" "api_data" {
         Resource = aws_dynamodb_table.bookings.arn
       },
       {
+        Sid      = "CountBookingsOnTheGo"
+        Effect   = "Allow"
+        Action   = "dynamodb:UpdateItem"
+        Resource = aws_dynamodb_table.customers.arn
+      },
+      {
         Sid    = "MyBookingsAndStoreOrders"
         Effect = "Allow"
         Action = "dynamodb:Query"
@@ -89,9 +95,10 @@ resource "aws_lambda_function" "api" {
 
   environment {
     variables = {
-      STORES_TABLE   = aws_dynamodb_table.stores.name
-      SLOTS_TABLE    = aws_dynamodb_table.slots.name
-      BOOKINGS_TABLE = aws_dynamodb_table.bookings.name
+      STORES_TABLE    = aws_dynamodb_table.stores.name
+      SLOTS_TABLE     = aws_dynamodb_table.slots.name
+      BOOKINGS_TABLE  = aws_dynamodb_table.bookings.name
+      CUSTOMERS_TABLE = aws_dynamodb_table.customers.name
     }
   }
 

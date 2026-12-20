@@ -6,6 +6,7 @@ The event is the HTTP API payload, version 2.0, which a Lambda function URL
 import base64
 import json
 import os
+import random
 import re
 import secrets
 import time as clock
@@ -15,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 import boto3
 from boto3.dynamodb.conditions import Key
+from boto3.dynamodb.types import TypeSerializer
 
 UK = ZoneInfo("Europe/London")
 FIRST_HOUR, LAST_HOUR = 8, 19   # first and last slot start, UK time
@@ -26,6 +28,8 @@ MAX_ACTIVE = 2
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 _tables = {}
+_client = None
+_typed = TypeSerializer()
 
 
 def table(env_name):
@@ -33,6 +37,30 @@ def table(env_name):
     if env_name not in _tables:
         _tables[env_name] = boto3.resource("dynamodb").Table(os.environ[env_name])
     return _tables[env_name]
+
+
+def typed(item):
+    """A Python dict in DynamoDB's own format, which transactions need: {"S": "0023"}."""
+    return {key: _typed.serialize(value) for key, value in item.items()}
+
+
+def transact(*items):
+    """Write every item, or none of them. Returns None if it worked, or the
+    reason each item gave if it didn't ("None", "ConditionalCheckFailed", ...),
+    in the same order as the items."""
+    global _client
+    _client = _client or boto3.client("dynamodb")
+    for attempt in range(4):
+        try:
+            _client.transact_write_items(TransactItems=list(items))
+            return None
+        except _client.exceptions.TransactionCanceledException as error:
+            reasons = [r.get("Code") or "None" for r in error.response.get("CancellationReasons", [])]
+            # Another transaction was busy with one of these items: wait a moment, try again.
+            if "TransactionConflict" in reasons and attempt < 3:
+                clock.sleep(random.uniform(0.02, 0.08) * (attempt + 1))
+                continue
+            return reasons
 
 
 def to_json(value):
@@ -200,23 +228,6 @@ def create_booking(customer, store_id, slot_start):
     if utc_now() > start - CLOSES_BEFORE:
         return respond(409, {"error": "booking for that slot has closed"})
 
-    mine = my_bookings(customer)
-    if sum(b["status"] in ACTIVE for b in mine) >= MAX_ACTIVE:
-        return respond(409, {"error": f"you already have {MAX_ACTIVE} bookings on the go"})
-
-    # Take a place: DynamoDB checks there's room and adds one in a single step,
-    # so two requests can't both see the last place and both take it.
-    slots = table("SLOTS_TABLE")
-    try:
-        slots.update_item(
-            Key={"store_id": store_id, "slot_start": slot_start},
-            UpdateExpression="SET #c = if_not_exists(#c, :cap), #b = if_not_exists(#b, :zero) + :one",
-            ConditionExpression="attribute_not_exists(#b) OR #b < #c",
-            ExpressionAttributeNames={"#c": "capacity", "#b": "booked"},   # capacity is a reserved word
-            ExpressionAttributeValues={":cap": store["capacity"], ":zero": 0, ":one": 1})
-    except slots.meta.client.exceptions.ConditionalCheckFailedException:
-        return respond(409, {"error": "that slot is full"})
-
     now = iso(utc_now())
     booking = {
         "booking_id": new_booking_id(),
@@ -228,9 +239,35 @@ def create_booking(customer, store_id, slot_start):
         "created_at": now,
         "updated_at": now,
     }
-    # Two separate writes: if this one failed, the place taken above would stay
-    # taken with no booking in it. Episode 19 makes them one.
-    table("BOOKINGS_TABLE").put_item(Item=booking)
+    # Three items, one transaction: a place in the slot, one more booking on
+    # the go for the customer, and the booking itself. All of them, or none.
+    failed = transact(
+        {"Update": {
+            "TableName": os.environ["CUSTOMERS_TABLE"],
+            "Key": typed({"customer_id": customer}),
+            "UpdateExpression": "SET #a = if_not_exists(#a, :zero) + :one",
+            "ConditionExpression": "attribute_not_exists(#a) OR #a < :max",
+            "ExpressionAttributeNames": {"#a": "active"},
+            "ExpressionAttributeValues": typed({":zero": 0, ":one": 1, ":max": MAX_ACTIVE})}},
+        {"Update": {
+            "TableName": os.environ["SLOTS_TABLE"],
+            "Key": typed({"store_id": store_id, "slot_start": slot_start}),
+            "UpdateExpression": "SET #c = if_not_exists(#c, :cap), #b = if_not_exists(#b, :zero) + :one",
+            "ConditionExpression": "attribute_not_exists(#b) OR #b < #c",
+            "ExpressionAttributeNames": {"#c": "capacity", "#b": "booked"},   # capacity is a reserved word
+            "ExpressionAttributeValues": typed({":cap": store["capacity"], ":zero": 0, ":one": 1})}},
+        {"Put": {
+            "TableName": os.environ["BOOKINGS_TABLE"],
+            "Item": typed(booking),
+            "ConditionExpression": "attribute_not_exists(booking_id)"}})
+    if failed and failed[0] == "ConditionalCheckFailed":
+        return respond(409, {"error": f"you already have {MAX_ACTIVE} bookings on the go"})
+    if failed and failed[1] == "ConditionalCheckFailed":
+        return respond(409, {"error": "that slot is full"})
+    if failed and "TransactionConflict" in failed:
+        return respond(409, {"error": "lots of people are booking that slot right now: please try again"})
+    if failed:
+        return respond(503, {"error": "we couldn't save that booking: please try again"})
     return respond(201, booking)
 
 
@@ -260,23 +297,45 @@ def cancel_booking(booking_id, customer):
     if utc_now() > start - CLOSES_BEFORE:
         return respond(409, {"error": "it's too late to cancel: that slot starts within the hour"})
 
-    # Give the place back to the slot, then mark the booking cancelled.
-    table("SLOTS_TABLE").update_item(
-        Key={"store_id": item["store_id"], "slot_start": item["slot_start"]},
-        UpdateExpression="SET #b = #b - :one",
-        ExpressionAttributeNames={"#b": "booked"},
-        ExpressionAttributeValues={":one": 1})
-    try:
-        updated = bookings.update_item(
-            Key={"booking_id": booking_id},
-            UpdateExpression="SET #s = :cancelled, updated_at = :now",
-            ConditionExpression="#s = :old",   # nobody else changed it meanwhile
-            ExpressionAttributeNames={"#s": "status"},
-            ExpressionAttributeValues={":cancelled": "CANCELLED", ":old": item["status"], ":now": iso(utc_now())},
-            ReturnValues="ALL_NEW")
-    except bookings.meta.client.exceptions.ConditionalCheckFailedException:
+    # The booking is cancelled, the place goes back, and the customer has one
+    # fewer on the go: all three, or none. If another request changed the
+    # booking since we read it, its condition fails and nothing happens.
+    now = iso(utc_now())
+    failed = transact(
+        {"Update": {
+            "TableName": os.environ["BOOKINGS_TABLE"],
+            "Key": typed({"booking_id": booking_id}),
+            "UpdateExpression": "SET #s = :cancelled, updated_at = :now",
+            "ConditionExpression": "#s = :old",
+            "ExpressionAttributeNames": {"#s": "status"},
+            "ExpressionAttributeValues": typed({":cancelled": "CANCELLED", ":old": item["status"], ":now": now})}},
+        give_back_place(item),
+        one_fewer_on_the_go(customer))
+    if failed and failed[0] in ("ConditionalCheckFailed", "TransactionConflict"):
         return respond(409, {"error": "that booking has already changed"})
-    return respond(200, updated["Attributes"])
+    if failed:
+        return respond(500, {"error": f"the counts don't add up ({', '.join(failed)}): nothing was changed"})
+    return respond(200, {**item, "status": "CANCELLED", "updated_at": now})
+
+
+def give_back_place(item):
+    return {"Update": {
+        "TableName": os.environ["SLOTS_TABLE"],
+        "Key": typed({"store_id": item["store_id"], "slot_start": item["slot_start"]}),
+        "UpdateExpression": "SET #b = #b - :one",
+        "ConditionExpression": "#b > :zero",
+        "ExpressionAttributeNames": {"#b": "booked"},
+        "ExpressionAttributeValues": typed({":zero": 0, ":one": 1})}}
+
+
+def one_fewer_on_the_go(customer):
+    return {"Update": {
+        "TableName": os.environ["CUSTOMERS_TABLE"],
+        "Key": typed({"customer_id": customer}),
+        "UpdateExpression": "SET #a = #a - :one",
+        "ConditionExpression": "#a > :zero",
+        "ExpressionAttributeNames": {"#a": "active"},
+        "ExpressionAttributeValues": typed({":zero": 0, ":one": 1})}}
 
 
 def store_orders(store_id, day_text, stores):
@@ -298,6 +357,24 @@ def advance_status(booking_id, status, stores):
         return respond(404, {"error": "no such booking"})
     if NEXT_STATUS.get(item["status"]) != status:
         return respond(409, {"error": f"a {item['status']} booking can't become {status}"})
+    if status not in ACTIVE:
+        # Collected: the booking stops counting towards the customer's two.
+        now = iso(utc_now())
+        failed = transact(
+            {"Update": {
+                "TableName": os.environ["BOOKINGS_TABLE"],
+                "Key": typed({"booking_id": booking_id}),
+                "UpdateExpression": "SET #s = :new, updated_at = :now",
+                "ConditionExpression": "#s = :old",
+                "ExpressionAttributeNames": {"#s": "status"},
+                "ExpressionAttributeValues": typed({":new": status, ":old": item["status"], ":now": now})}},
+            one_fewer_on_the_go(item["customer_id"]))
+        if failed and failed[0] in ("ConditionalCheckFailed", "TransactionConflict"):
+            return respond(409, {"error": "someone else updated that booking first"})
+        if failed:
+            return respond(500, {"error": f"the customer's count doesn't add up ({', '.join(failed)}): "
+                                          "run tools/count_active.py"})
+        return respond(200, {**item, "status": status, "updated_at": now})
     try:
         updated = bookings.update_item(
             Key={"booking_id": booking_id},
