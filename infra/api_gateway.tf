@@ -44,6 +44,7 @@ resource "aws_apigatewayv2_route" "signed_in" {
     "POST /api/bookings",
     "GET /api/bookings",
     "GET /api/bookings/{booking_id}",
+    "POST /api/bookings/{booking_id}/cancel",
     "GET /api/staff/stores/{store_id}/bookings",
     "POST /api/staff/bookings/{booking_id}/status",
   ])

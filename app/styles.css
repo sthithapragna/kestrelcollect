@@ -72,6 +72,9 @@ h1 { font-size: clamp(26px, 4vw, 34px); line-height: 1.15; margin: 0 0 8px; }
 .account { display: flex; align-items: center; gap: 10px; font-size: 14px; color: var(--muted); }
 button.link { font: 600 14px var(--font); background: none; border: 0; color: var(--green); cursor: pointer; padding: 6px 8px; border-radius: 6px; }
 button.link:hover { background: var(--green-soft); }
+button.danger { font: 600 15px var(--font); padding: 10px 18px; border: 1px solid var(--red); border-radius: 6px; background: none; color: var(--red); cursor: pointer; }
+button.danger:hover { background: #fff4f1; }
+.actions { margin-top: 18px; }
 button.primary { font: 600 15px var(--font); padding: 10px 18px; border: 0; border-radius: 6px; background: var(--green); color: #fff; cursor: pointer; }
 .bookings { list-style: none; padding: 0; margin: 0; display: grid; gap: 10px; max-width: 60ch; }
 .booking { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; padding: 14px 16px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }

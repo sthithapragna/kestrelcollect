@@ -230,3 +230,34 @@ def test_groups_claim_parsing():
     event = {"requestContext": {"authorizer": {"jwt": {"claims": {"cognito:groups": "[staff-0023 staff-0047 admins]"}}}}}
     assert app.staff_stores(event) == {"0023", "0047"}
     assert app.staff_stores({"requestContext": {}}) == set()
+
+
+def cancel(customer, booking_id):
+    return call(f"/api/bookings/{booking_id}/cancel", method="POST", customer=customer)
+
+
+def test_cancelling_gives_the_place_back():
+    booking = book("alice")[1]
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 6
+    status, cancelled = cancel("alice", booking["booking_id"])
+    assert status == 200 and cancelled["status"] == "CANCELLED"
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 5
+
+
+def test_cancelling_someone_elses_booking_is_not_found():
+    booking = book("alice")[1]
+    assert cancel("bob", booking["booking_id"])[0] == 404
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 6
+
+
+def test_cancelling_twice_gives_back_one_place():
+    booking = book("alice")[1]
+    assert cancel("alice", booking["booking_id"])[0] == 200
+    assert cancel("alice", booking["booking_id"])[0] == 409
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 5
+
+
+def test_cancelling_closes_an_hour_before(monkeypatch):
+    booking = book("alice", start="2026-10-24T09:00:00Z")[1]     # 10:00 UK
+    monkeypatch.setattr(app, "utc_now", lambda: datetime(2026, 10, 24, 8, 30, tzinfo=timezone.utc))
+    assert cancel("alice", booking["booking_id"])[0] == 409
