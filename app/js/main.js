@@ -1,4 +1,4 @@
-import { getStores, getSlots, createBooking, getBookings, getBooking, cancelBooking, getStoreOrders, setStatus, isSample } from "./api.js";
+import { getStores, getWeek, createBooking, getBookings, getBooking, cancelBooking, getStoreOrders, setStatus, isSample } from "./api.js";
 import { signIn, finishSignIn, currentUser, signOut } from "./auth.js";
 import { bookableDays, collectionHours, formatDay, formatTime, CLOSE_MINUTES } from "./time.js";
 
@@ -61,6 +61,8 @@ async function home() {
     </ul>`;
 }
 
+let cachedWeek = null;
+
 async function store(id, day) {
   const s = (await stores()).find(x => x.store_id === id);
   if (!s) return notFound();
@@ -78,14 +80,22 @@ async function store(id, day) {
       </div>`;
     return;
   }
-  const slots = await getSlots(s, day);
+  // One request for the week, kept for 30 seconds, so changing day is instant.
+  // The day tabs show how many places each day has left.
+  if (cachedWeek?.id !== id || Date.now() - cachedWeek.at > 30_000) {
+    cachedWeek = { id, at: Date.now(), week: await getWeek(s, days) };
+  }
+  const week = cachedWeek.week;
+  const slots = week.find(d => d.date === day)?.slots ?? [];
   const now = Date.now();
+  const free = d => d.slots.reduce((n, slot) =>
+    n + (new Date(slot.slot_start).getTime() - now < CLOSE_MINUTES * 60_000 ? 0 : Math.max(0, slot.capacity - slot.booked)), 0);
   view.innerHTML = `
     <a class="back" href="/" data-link>All stores</a>
     <h1>${esc(s.name)}</h1>
     <p class="sub">Slots are one hour, from 8am. Booking closes an hour before each slot. All times are UK time.</p>
     <div class="days" role="tablist" aria-label="Day">
-      ${days.map(d => `<a role="tab" href="/stores/${id}?day=${d}" data-link aria-selected="${d === day}">${d === days[0] ? "Today" : formatDay(d)}</a>`).join("")}
+      ${week.map(d => `<a role="tab" href="/stores/${id}?day=${d.date}" data-link aria-selected="${d.date === day}">${d.date === days[0] ? "Today" : formatDay(d.date)}<span class="day-free">${free(d) ? `${free(d)} free` : "Full"}</span></a>`).join("")}
     </div>
     <h2 class="day-head">${formatDay(day, "long")}</h2>
     <ul class="slots">
@@ -111,6 +121,7 @@ async function book(s, button) {
   button.disabled = true;
   try {
     const booking = await createBooking(s, button.dataset.book);
+    cachedWeek = null;
     const start = new Date(booking.slot_start);
     toast(`Booked: ${s.name}, ${formatDay(booking.store_day.split("#")[1], "long")}, ${formatTime(start)}.`);
     await render();
@@ -181,6 +192,7 @@ async function bookingPage(id) {
     e.target.disabled = true;
     try {
       await cancelBooking(b.booking_id);
+      cachedWeek = null;
       toast("Booking cancelled. The place has gone back to the store.");
       await render();
     } catch (err) { toast(err.message); e.target.disabled = false; }

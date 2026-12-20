@@ -121,6 +121,9 @@ def handler(event, context):
     match = re.fullmatch(r"/api/stores/(\d{4})/slots", path)
     if match and method == "GET":
         return store_slots(match.group(1), query.get("date"))
+    match = re.fullmatch(r"/api/stores/(\d{4})/week", path)
+    if match and method == "GET":
+        return store_week(match.group(1))
 
     # Everything below needs a signed-in customer.
     customer = customer_id(event)
@@ -198,6 +201,31 @@ def store_slots(store_id, day_text):
             "booked": by_start.get(start, {}).get("booked", 0),
         }
         for start in starts
+    ])
+
+
+def store_week(store_id):
+    """Every slot from today to the end of the booking window, in one Query."""
+    store = table("STORES_TABLE").get_item(Key={"store_id": store_id}).get("Item")
+    if not store:
+        return respond(404, {"error": f"no store {store_id}"})
+    today = uk_today()
+    # Every day has the same twelve slots, so start from today's first slot
+    # and step on: a day at a time, then an hour at a time.
+    first = datetime.combine(today, time(FIRST_HOUR), UK).astimezone(timezone.utc)
+    week = [[first + timedelta(days=d, hours=h) for h in range(LAST_HOUR - FIRST_HOUR + 1)]
+            for d in range(DAYS_AHEAD + 1)]
+    rows = table("SLOTS_TABLE").query(
+        KeyConditionExpression=Key("store_id").eq(store_id)
+        & Key("slot_start").between(iso(week[0][0]), iso(week[-1][-1]))
+    )["Items"]
+    by_start = {row["slot_start"]: row for row in rows}
+    return respond(200, [
+        {"date": (today + timedelta(days=d)).isoformat(),
+         "slots": [{"slot_start": iso(start),
+                    "capacity": by_start.get(iso(start), {}).get("capacity", store["capacity"]),
+                    "booked": by_start.get(iso(start), {}).get("booked", 0)} for start in starts]}
+        for d, starts in enumerate(week)
     ])
 
 

@@ -103,6 +103,15 @@ def test_after_the_clocks_go_back():
     assert body[-1]["slot_start"] == "2026-10-26T19:00:00Z"
 
 
+def test_a_week_in_one_request():
+    status, week = call("/api/stores/0023/week")
+    assert status == 200 and len(week) == 7
+    assert [d["date"] for d in week][:2] == ["2026-10-24", "2026-10-25"]
+    assert all(len(d["slots"]) == 12 for d in week)
+    assert week[0]["slots"][0]["slot_start"] == "2026-10-24T07:00:00Z"     # 08:00 UK today
+    assert week[0]["slots"][1]["booked"] == 5
+
+
 def test_cardiff_capacity_comes_from_the_store():
     status, body = call("/api/stores/0190/slots", "2026-10-25")
     assert status == 200 and {s["capacity"] for s in body} == {4}

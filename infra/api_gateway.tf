@@ -41,6 +41,7 @@ resource "aws_apigatewayv2_route" "api" {
 resource "aws_apigatewayv2_route" "signed_in" {
   for_each = toset([
     "GET /api/stores/{store_id}/slots",
+    "GET /api/stores/{store_id}/week",
     "POST /api/bookings",
     "GET /api/bookings",
     "GET /api/bookings/{booking_id}",

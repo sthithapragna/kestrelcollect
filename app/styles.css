@@ -92,3 +92,6 @@ a.booking-store { color: var(--ink); text-decoration: none; }
 a.booking-store:hover { color: var(--green); text-decoration: underline; }
 .account a { color: var(--green); font-weight: 600; text-decoration: none; padding: 6px 8px; border-radius: 6px; }
 .account a:hover { background: var(--green-soft); }
+.day-free { display: block; font-size: 12px; color: var(--muted); font-weight: 400; }
+.days a { text-align: center; border-radius: 12px; }
+.days a[aria-selected="true"] .day-free { color: #fff; opacity: 0.85; }
