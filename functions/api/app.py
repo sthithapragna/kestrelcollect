@@ -108,6 +108,9 @@ def handler(event, context):
     match = re.fullmatch(r"/api/bookings/([0-9A-Z]{26})", path)
     if match and method == "GET":
         return get_booking(match.group(1), customer, staff_stores(event))
+    match = re.fullmatch(r"/api/bookings/([0-9A-Z]{26})/cancel", path)
+    if match and method == "POST":
+        return cancel_booking(match.group(1), customer)
 
     # Staff routes: only for the store you work at.
     match = re.fullmatch(r"/api/staff/stores/(\d{4})/bookings", path)
@@ -244,6 +247,36 @@ def get_booking(booking_id, customer, stores):
     if not item or (item["customer_id"] != customer and item["store_id"] not in stores):
         return respond(404, {"error": "no such booking"})
     return respond(200, item)
+
+
+def cancel_booking(booking_id, customer):
+    bookings = table("BOOKINGS_TABLE")
+    item = bookings.get_item(Key={"booking_id": booking_id}).get("Item")
+    if not item or item["customer_id"] != customer:
+        return respond(404, {"error": "no such booking"})
+    if item["status"] not in ACTIVE:
+        return respond(409, {"error": f"a {item['status']} booking can't be cancelled"})
+    start = datetime.strptime(item["slot_start"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    if utc_now() > start - CLOSES_BEFORE:
+        return respond(409, {"error": "it's too late to cancel: that slot starts within the hour"})
+
+    # Give the place back to the slot, then mark the booking cancelled.
+    table("SLOTS_TABLE").update_item(
+        Key={"store_id": item["store_id"], "slot_start": item["slot_start"]},
+        UpdateExpression="SET #b = #b - :one",
+        ExpressionAttributeNames={"#b": "booked"},
+        ExpressionAttributeValues={":one": 1})
+    try:
+        updated = bookings.update_item(
+            Key={"booking_id": booking_id},
+            UpdateExpression="SET #s = :cancelled, updated_at = :now",
+            ConditionExpression="#s = :old",   # nobody else changed it meanwhile
+            ExpressionAttributeNames={"#s": "status"},
+            ExpressionAttributeValues={":cancelled": "CANCELLED", ":old": item["status"], ":now": iso(utc_now())},
+            ReturnValues="ALL_NEW")
+    except bookings.meta.client.exceptions.ConditionalCheckFailedException:
+        return respond(409, {"error": "that booking has already changed"})
+    return respond(200, updated["Attributes"])
 
 
 def store_orders(store_id, day_text, stores):

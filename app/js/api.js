@@ -73,6 +73,11 @@ export async function getBooking(id) {
   return request(`${API_BASE}/api/bookings/${encodeURIComponent(id)}`);
 }
 
+// Cancel one of your own bookings -> the booking, now CANCELLED
+export async function cancelBooking(id) {
+  return request(`${API_BASE}/api/bookings/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
 // Staff: one store's orders for one UK date
 export async function getStoreOrders(storeId, dateStr) {
   return request(`${API_BASE}/api/staff/stores/${encodeURIComponent(storeId)}/bookings?date=${dateStr}`);

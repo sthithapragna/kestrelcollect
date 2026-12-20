@@ -1,4 +1,4 @@
-import { getStores, getSlots, createBooking, getBookings, getBooking, getStoreOrders, setStatus, isSample } from "./api.js";
+import { getStores, getSlots, createBooking, getBookings, getBooking, cancelBooking, getStoreOrders, setStatus, isSample } from "./api.js";
 import { signIn, finishSignIn, currentUser, signOut } from "./auth.js";
 import { bookableDays, collectionHours, formatDay, formatTime, CLOSE_MINUTES } from "./time.js";
 
@@ -165,6 +165,9 @@ async function bookingPage(id) {
   const all = await stores();
   const store = all.find(x => x.store_id === b.store_id);
   const start = new Date(b.slot_start);
+  // The API checks this again: cancelling closes an hour before the slot.
+  const cancellable = ["BOOKED", "PICKING", "READY"].includes(b.status)
+    && Date.now() < start.getTime() - CLOSE_MINUTES * 60_000;
   view.innerHTML = `
     <a class="back" href="/bookings" data-link>My bookings</a>
     <h1>${esc(store?.name ?? `Store ${b.store_id}`)}</h1>
@@ -172,7 +175,16 @@ async function bookingPage(id) {
       <dt>When</dt><dd>${formatDay(b.store_day.split("#")[1], "long")}, ${formatTime(start)} to ${formatTime(new Date(start.getTime() + 3600_000))}</dd>
       <dt>Status</dt><dd class="cap">${esc(b.status.toLowerCase())}</dd>
       <dt>Reference</dt><dd class="mono">${esc(b.booking_id)}</dd>
-    </dl>`;
+    </dl>
+    ${cancellable ? `<p class="actions"><button type="button" class="danger" data-cancel>Cancel this booking</button></p>` : ""}`;
+  view.querySelector("[data-cancel]")?.addEventListener("click", async e => {
+    e.target.disabled = true;
+    try {
+      await cancelBooking(b.booking_id);
+      toast("Booking cancelled. The place has gone back to the store.");
+      await render();
+    } catch (err) { toast(err.message); e.target.disabled = false; }
+  });
 }
 
 // Staff groups look like staff-0023. The API checks them again on every call.
