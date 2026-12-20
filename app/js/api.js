@@ -45,6 +45,14 @@ export async function getSlots(store, dateStr) {
   return slots;
 }
 
+// The whole booking window at once: [{ date: "2026-10-24", slots: [...] }, ...]
+export async function getWeek(store, days) {
+  if (!isSample) {
+    return getJson(`${API_BASE}/api/stores/${encodeURIComponent(store.store_id)}/week`);
+  }
+  return Promise.all(days.map(async date => ({ date, slots: await getSlots(store, date) })));
+}
+
 // Repeatable made-up demand, so the sample screens look the same every run.
 function sampleBooked(key, capacity) {
   let h = 2166136261;
