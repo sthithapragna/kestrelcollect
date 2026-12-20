@@ -209,23 +209,20 @@ def store_week(store_id):
     store = table("STORES_TABLE").get_item(Key={"store_id": store_id}).get("Item")
     if not store:
         return respond(404, {"error": f"no store {store_id}"})
-    today = uk_today()
-    # Every day has the same twelve slots, so start from today's first slot
-    # and step on: a day at a time, then an hour at a time.
-    first = datetime.combine(today, time(FIRST_HOUR), UK).astimezone(timezone.utc)
-    week = [[first + timedelta(days=d, hours=h) for h in range(LAST_HOUR - FIRST_HOUR + 1)]
-            for d in range(DAYS_AHEAD + 1)]
+    # A slot is "08:00 on a UK date". Work out each day's slots in UK time, then
+    # convert each one to UTC. 24 hours after 08:00 UK isn't always 08:00 UK.
+    days = [uk_today() + timedelta(days=d) for d in range(DAYS_AHEAD + 1)]
+    week = [day_slots(day) for day in days]
     rows = table("SLOTS_TABLE").query(
-        KeyConditionExpression=Key("store_id").eq(store_id)
-        & Key("slot_start").between(iso(week[0][0]), iso(week[-1][-1]))
+        KeyConditionExpression=Key("store_id").eq(store_id) & Key("slot_start").between(week[0][0], week[-1][-1])
     )["Items"]
     by_start = {row["slot_start"]: row for row in rows}
     return respond(200, [
-        {"date": (today + timedelta(days=d)).isoformat(),
-         "slots": [{"slot_start": iso(start),
-                    "capacity": by_start.get(iso(start), {}).get("capacity", store["capacity"]),
-                    "booked": by_start.get(iso(start), {}).get("booked", 0)} for start in starts]}
-        for d, starts in enumerate(week)
+        {"date": day.isoformat(),
+         "slots": [{"slot_start": start,
+                    "capacity": by_start.get(start, {}).get("capacity", store["capacity"]),
+                    "booked": by_start.get(start, {}).get("booked", 0)} for start in starts]}
+        for day, starts in zip(days, week)
     ])
 
 

@@ -112,6 +112,23 @@ def test_a_week_in_one_request():
     assert week[0]["slots"][1]["booked"] == 5
 
 
+def test_a_week_across_the_clock_change():
+    # Today is Saturday 24 October 2026. UK clocks go back at 02:00 on Sunday.
+    week = call("/api/stores/0023/week")[1]
+    uk = {d["date"]: [datetime.fromisoformat(s["slot_start"]).astimezone(app.UK) for s in d["slots"]]
+          for d in week}
+    for day, starts in uk.items():
+        assert [t.strftime("%Y-%m-%d %H:%M") for t in starts] == \
+               [f"{day} {hour:02}:00" for hour in range(8, 20)], day
+    assert week[1]["slots"][0]["slot_start"] == "2026-10-25T08:00:00Z"     # 08:00 UK, winter time
+
+
+def test_every_slot_in_the_week_can_be_booked():
+    week = call("/api/stores/0023/week")[1]
+    for who, day in (("alice", 1), ("bob", 3), ("carol", 6)):
+        assert book(who, start=week[day]["slots"][0]["slot_start"])[0] == 201
+
+
 def test_cardiff_capacity_comes_from_the_store():
     status, body = call("/api/stores/0190/slots", "2026-10-25")
     assert status == 200 and {s["capacity"] for s in body} == {4}
