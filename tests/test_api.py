@@ -37,6 +37,7 @@ def tables(monkeypatch):
     monkeypatch.setenv("STORES_TABLE", "collect-stores")
     monkeypatch.setenv("SLOTS_TABLE", "collect-slots")
     monkeypatch.setenv("BOOKINGS_TABLE", "collect-bookings")
+    monkeypatch.setenv("CUSTOMERS_TABLE", "collect-customers")
     # Saturday 24 October 2026, 07:30 UK time
     monkeypatch.setattr(app, "utc_now", lambda: datetime(2026, 10, 24, 6, 30, tzinfo=timezone.utc))
     with mock_aws():
@@ -63,12 +64,17 @@ def tables(monkeypatch):
                 "IndexName": "by_store_day", "Projection": {"ProjectionType": "ALL"},
                 "KeySchema": [{"AttributeName": "store_day", "KeyType": "HASH"},
                               {"AttributeName": "slot_start", "KeyType": "RANGE"}]}])
+        db.create_table(
+            TableName="collect-customers", BillingMode="PAY_PER_REQUEST",
+            KeySchema=[{"AttributeName": "customer_id", "KeyType": "HASH"}],
+            AttributeDefinitions=[{"AttributeName": "customer_id", "AttributeType": "S"}])
         for store in json.loads((ROOT / "app/sample/stores.json").read_text()):
             stores.put_item(Item=store)
         # Leeds, Saturday 24 October 2026, 09:00 UK time (08:00 UTC: still summer time)
         slots.put_item(Item={"store_id": "0023", "slot_start": "2026-10-24T08:00:00Z",
                              "capacity": 8, "booked": 5})
         app._tables.clear()
+        app._client = None
         yield
 
 
@@ -139,29 +145,54 @@ def test_a_full_slot_says_so():
     assert book("d") == (409, {"error": "that slot is full"})
 
 
+def meanwhile(monkeypatch, other_request):
+    """Run other_request once, in the middle of the next booking request: after
+    it has made its checks and named its booking, before it writes anything."""
+    name = app.new_booking_id
+    results = []
+
+    def name_then_interrupt():
+        booking_id = name()
+        if not results:
+            results.append(None)
+            results[0] = other_request()
+        return booking_id
+
+    monkeypatch.setattr(app, "new_booking_id", name_then_interrupt)
+    return results
+
+
 def test_the_last_place_goes_to_one_customer(monkeypatch):
-    # One place left. Bob's request arrives while Alice's is between checking
-    # the slot and saving her booking: the moment two requests at once share.
     app.table("SLOTS_TABLE").update_item(
         Key={"store_id": "0023", "slot_start": "2026-10-24T08:00:00Z"},
         UpdateExpression="SET booked = :seven", ExpressionAttributeValues={":seven": 7})
-    bookings = app.table("BOOKINGS_TABLE")
-    save = bookings.put_item
-    results, bob_sent = [], []
-
-    def save_after_bob(**kwargs):
-        if not bob_sent:
-            bob_sent.append(True)
-            results.append(book("bob")[0])
-        return save(**kwargs)
-
-    monkeypatch.setattr(bookings, "put_item", save_after_bob)
-    results.append(book("alice")[0])
-    assert sorted(results) == [201, 409]
-    slots = call("/api/stores/0023/slots", "2026-10-24")[1]
-    assert slots[1]["booked"] == 8
+    bob = meanwhile(monkeypatch, lambda: book("bob")[0])
+    alice = book("alice")[0]
+    assert sorted([alice, bob[0]]) == [201, 409]
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 8
     orders = call("/api/staff/stores/0023/bookings", "2026-10-24", customer="grace", groups=["staff-0023"])[1]
     assert len(orders) == 1
+
+
+def test_two_bookings_at_once_still_two_at_most(monkeypatch):
+    assert book("alice", start="2026-10-24T10:00:00Z")[0] == 201
+    other = meanwhile(monkeypatch, lambda: book("alice", start="2026-10-24T11:00:00Z")[0])
+    this = book("alice", start="2026-10-24T12:00:00Z")[0]
+    assert sorted([this, other[0]]) == [201, 409]
+    assert len(call("/api/bookings", customer="alice")[1]) == 2
+
+
+def test_a_booking_that_cant_be_saved_takes_no_place(monkeypatch):
+    first = book("alice")[1]
+    # Bob's booking gets the same ID as Alice's, so saving it must fail.
+    name = app.new_booking_id
+    monkeypatch.setattr(app, "new_booking_id", lambda: first["booking_id"])
+    assert book("bob")[0] >= 500
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 6     # 5 + Alice, not Bob
+    assert call(f"/api/bookings/{first['booking_id']}", customer="alice")[1]["customer_id"] == "alice"
+    monkeypatch.setattr(app, "new_booking_id", name)
+    assert book("bob", start="2026-10-24T09:00:00Z")[0] == 201                   # Bob still has two to use
+    assert book("bob", start="2026-10-24T10:00:00Z")[0] == 201
 
 
 def test_two_bookings_on_the_go_at_most():
@@ -261,3 +292,31 @@ def test_cancelling_closes_an_hour_before(monkeypatch):
     booking = book("alice", start="2026-10-24T09:00:00Z")[1]     # 10:00 UK
     monkeypatch.setattr(app, "utc_now", lambda: datetime(2026, 10, 24, 8, 30, tzinfo=timezone.utc))
     assert cancel("alice", booking["booking_id"])[0] == 409
+
+
+def test_two_cancels_at_once_give_back_one_place(monkeypatch):
+    booking = book("alice")[1]
+    bookings = app.table("BOOKINGS_TABLE")
+    read = bookings.get_item
+    second = []
+
+    def read_then_cancel_again(**kwargs):
+        item = read(**kwargs)
+        if not second:                      # while the first cancel is between reading and writing
+            second.append(None)
+            second[0] = cancel("alice", booking["booking_id"])[0]
+        return item
+
+    monkeypatch.setattr(bookings, "get_item", read_then_cancel_again)
+    first = cancel("alice", booking["booking_id"])[0]
+    assert sorted([first, second[0]]) == [200, 409]
+    assert call("/api/stores/0023/slots", "2026-10-24")[1][1]["booked"] == 5     # back to the seeded 5
+
+
+def test_collected_orders_stop_counting(monkeypatch):
+    first = book("alice")[1]
+    assert book("alice", start="2026-10-24T09:00:00Z")[0] == 201
+    for step in ("PICKING", "READY", "COLLECTED"):
+        assert call(f"/api/staff/bookings/{first['booking_id']}/status", method="POST", customer="grace",
+                    groups=["staff-0023"], body={"status": step})[0] == 200
+    assert book("alice", start="2026-10-24T10:00:00Z")[0] == 201
