@@ -100,13 +100,8 @@ resource "aws_dynamodb_table" "bookings" {
 resource "aws_dynamodb_table" "customers" {
   name                        = "collect-customers"
   billing_mode                = "PAY_PER_REQUEST"
-  hash_key                    = "customers_id"
+  hash_key                    = "customer_id"
   deletion_protection_enabled = true
-
-  attribute {
-    name = "customers_id"
-    type = "S"
-  }
 
   attribute {
     name = "customer_id"
