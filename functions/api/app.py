@@ -288,7 +288,7 @@ def create_booking(customer, store_id, slot_start):
     if failed and failed[0] == "ConditionalCheckFailed":
         return respond(409, {"error": f"you already have {MAX_ACTIVE} bookings on the go"})
     if failed and failed[1] == "ConditionalCheckFailed":
-        return respond(409, {"error": "that slot is full"})
+        return respond(409, {"error": "that slot is full now: please pick another time"})
     if failed and "TransactionConflict" in failed:
         return respond(409, {"error": "lots of people are booking that slot right now: please try again"})
     if failed:
