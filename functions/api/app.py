@@ -18,6 +18,11 @@ import boto3
 from boto3.dynamodb.conditions import Key
 from boto3.dynamodb.types import TypeSerializer
 
+try:
+    from build_info import COMMIT   # written into the package by tools/build_api.py
+except ImportError:                 # running from the source folder: the tests, week_at.py
+    COMMIT = "not built"
+
 UK = ZoneInfo("Europe/London")
 FIRST_HOUR, LAST_HOUR = 8, 19   # first and last slot start, UK time
 DAYS_AHEAD = 6                  # today plus the next 6 days
@@ -115,7 +120,8 @@ def handler(event, context):
     route = (method, path)
 
     if route == ("GET", "/api/health"):
-        return respond(200, {"ok": True})
+        # Which commit is answering: the pipeline checks it after every deploy.
+        return respond(200, {"ok": True, "commit": COMMIT})
     if route == ("GET", "/api/stores"):
         return respond(200, list_stores())
     match = re.fullmatch(r"/api/stores/(\d{4})/slots", path)
