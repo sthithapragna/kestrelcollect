@@ -29,7 +29,7 @@ DAYS_AHEAD = 6                  # today plus the next 6 days
 CLOSES_BEFORE = timedelta(hours=1)
 ACTIVE = {"BOOKED", "PICKING", "READY"}
 NEXT_STATUS = {"BOOKED": "PICKING", "PICKING": "READY", "READY": "COLLECTED"}
-MAX_ACTIVE = 2
+MAX_ACTIVE = 3
 CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
 
 _tables = {}
