@@ -79,7 +79,7 @@ def tables(monkeypatch):
 
 
 def test_health():
-    assert call("/api/health") == (200, {"ok": True})
+    assert call("/api/health") == (200, {"ok": True, "commit": "not built"})
 
 
 def test_stores_hide_the_test_store():
@@ -168,7 +168,7 @@ def test_my_bookings_are_mine():
 def test_a_full_slot_says_so():
     for who in ("a", "b", "c"):
         assert book(who)[0] == 201                 # 5 + 3 = 8, the capacity
-    assert book("d") == (409, {"error": "that slot is full"})
+    assert book("d") == (409, {"error": "that slot is full now: please pick another time"})
 
 
 def meanwhile(monkeypatch, other_request):
