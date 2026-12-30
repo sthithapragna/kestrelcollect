@@ -13,5 +13,5 @@ output "name_servers" {
 
 output "api_endpoint" {
   description = "The API's own address, which skips CloudFront (episode 22)"
-  value = aws_apigatewayv2_api.http.api_endpoint
+  value       = aws_apigatewayv2_api.http.api_endpoint
 }
