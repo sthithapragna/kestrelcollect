@@ -69,6 +69,11 @@ resource "aws_apigatewayv2_stage" "default" {
   api_id      = aws_apigatewayv2_api.http.id
   name        = "$default"
   auto_deploy = true
+
+  default_route_settings {
+    throttling_burst_limit = 200
+    throttling_rate_limit  = 100
+  }
 }
 
 # Let this API, and only this API, call the function.
@@ -80,6 +85,3 @@ resource "aws_lambda_permission" "http_api" {
   source_arn    = "${aws_apigatewayv2_api.http.execution_arn}/*/*"
 }
 
-output "api_endpoint" {
-  value = aws_apigatewayv2_api.http.api_endpoint
-}

@@ -10,3 +10,8 @@ output "name_servers" {
   description = "Must match the registered domain's name servers (episode 06)"
   value       = aws_route53_zone.main.name_servers
 }
+
+output "api_endpoint" {
+  description = "The API's own address, which skips CloudFront (episode 22)"
+  value       = aws_apigatewayv2_api.http.api_endpoint
+}
